@@ -6,6 +6,7 @@ Served at marketingdashboard.theconcreteprotector.com via the skald-box tunnel.
 Run: python dashboard.py  (0.0.0.0:8090)
 """
 import datetime as dt
+import hmac
 import json
 import os
 import re
@@ -18,7 +19,9 @@ import summarize
 
 app = Flask(__name__)
 
-INGEST_SECRET = os.environ.get("INGEST_SECRET", "tcp-ads-ingest")
+# No built-in default: the ingest endpoint is disabled until INGEST_SECRET is set
+# in the environment (the old fallback value was published in this public repo).
+INGEST_SECRET = os.environ.get("INGEST_SECRET", "").strip()
 
 
 def _text_from_raw(raw):
@@ -42,7 +45,9 @@ def _text_from_raw(raw):
 @app.route("/ingest/email", methods=["POST"])
 def ingest_email():
     """Receives a specialist's emailed report (Cloudflare Email Worker CCs here)."""
-    if request.headers.get("X-Ingest-Secret") != INGEST_SECRET:
+    if not INGEST_SECRET:
+        abort(503)
+    if not hmac.compare_digest(request.headers.get("X-Ingest-Secret", ""), INGEST_SECRET):
         abort(403)
     data = request.get_json(force=True, silent=True) or {}
     subject = data.get("subject", "")
