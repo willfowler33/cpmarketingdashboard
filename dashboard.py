@@ -7,6 +7,7 @@ Run: python dashboard.py  (0.0.0.0:8090)
 """
 import datetime as dt
 import hmac
+import html
 import json
 import os
 import re
@@ -176,6 +177,33 @@ def _tile(label, value, cur, prv, inverse=False):
             f'<div class="d">{_delta(cur,prv,inverse)}</div></div>')
 
 
+
+def _e(v):
+    """Escape a value for HTML text or a double-quoted attribute."""
+    return html.escape("" if v is None else str(v), quote=True)
+
+
+def _u(v):
+    """Escape a value for use inside a URL path segment."""
+    from urllib.parse import quote
+    return html.escape(quote("" if v is None else str(v), safe=""), quote=True)
+
+
+_SAFE_HREF = re.compile(r'href="(?!https?://|mailto:|/|#)[^"]*"', re.I)
+
+
+def _md(text):
+    """Render untrusted markdown (emails, AI summaries) without passing raw HTML through.
+
+    The text is HTML-escaped first, so any tags or event handlers show as text;
+    blockquote markers are restored so normal markdown still works, and link
+    targets other than http(s), mailto, relative paths and anchors are dropped.
+    """
+    esc = html.escape(text or "", quote=False)
+    esc = re.sub(r"(?m)^((?:&gt;[ \t]?)+)", lambda m: m.group(1).replace("&gt;", ">"), esc)
+    return _SAFE_HREF.sub('href="#"', md.markdown(esc))
+
+
 def _tiles(con, start, end, account=None):
     m = _agg(con, start, end, account)
     ps, pe = _prev_range(start, end)
@@ -209,7 +237,7 @@ def _range_bar(base, days):
 
 def _nav(con):
     return "".join(
-        f'<a href="/account/{a["id"]}">{a["name"]}</a>'
+        f'<a href="/account/{_u(a["id"])}">{_e(a["name"])}</a>'
         for a in summarize.active_accounts(con))
 
 
@@ -229,16 +257,16 @@ def home():
     rows = ""
     for a in accts:
         m = _agg(con, start, end, a["id"])
-        plat = f'<span class="badge b-{a["platform"]}">{a["platform"]}</span>'
+        plat = f'<span class="badge b-{_e(a["platform"])}">{_e(a["platform"])}</span>'
         if _is_ecom(con, a["id"]):
             result = f'<td class="num">${m["revenue"]:,.0f} rev</td><td class="num">{m["roas"]:.1f}x ROAS</td>'
         else:
             result = f'<td class="num">{m["leads"]:,.0f} leads</td><td class="num">${m["cpl"]:,.0f} CPL</td>'
-        rows += (f'<tr><td><a href="/account/{a["id"]}?days={days}">{a["name"]}</a>{plat}</td>'
+        rows += (f'<tr><td><a href="/account/{_u(a["id"])}?days={days}">{_e(a["name"])}</a>{plat}</td>'
                  f'<td class="num">${m["spend"]:,.0f}</td>{result}<td class="num">{m["ctr"]:.1f}%</td></tr>')
 
     summ = con.execute("SELECT * FROM summaries ORDER BY date DESC LIMIT 1").fetchone()
-    story = md.markdown(summ["exec_summary"]) if summ else "<p style='color:var(--mut)'>Portfolio brief runs after tonight's collection.</p>"
+    story = _md(summ["exec_summary"]) if summ else "<p style='color:var(--mut)'>Portfolio brief runs after tonight's collection.</p>"
 
     reps = con.execute("SELECT * FROM specialist_reports ORDER BY date DESC").fetchall()
     feed = ""
@@ -246,9 +274,9 @@ def home():
         try:
             lbl = dt.date.fromisoformat(rp["date"]).strftime("%A, %b %-d, %Y")
         except Exception:
-            lbl = rp["date"]
-        feed += (f'<div class="card"><h2>{lbl} — {rp["author"] or "Simi"}</h2>'
-                 f'<div class="story">{md.markdown(rp["body"])}</div></div>')
+            lbl = _e(rp["date"])
+        feed += (f'<div class="card"><h2>{lbl} — {_e(rp["author"] or "Simi")}</h2>'
+                 f'<div class="story">{_md(rp["body"])}</div></div>')
     if not feed:
         feed = '<div class="card"><p style="color:var(--mut)">Specialist reports will appear here as they arrive.</p></div>'
 
@@ -301,12 +329,12 @@ def account(acct):
     cur = con.execute("SELECT story FROM account_summaries WHERE account=? AND date!='history' "
                       "ORDER BY date DESC LIMIT 1", (acct,)).fetchone()
     hist = con.execute("SELECT story FROM account_summaries WHERE account=? AND date='history'", (acct,)).fetchone()
-    cur_html = md.markdown(cur["story"]) if cur else "<p style='color:var(--mut)'>Generates after tonight's run.</p>"
-    hist_html = md.markdown(hist["story"]) if hist else "<p style='color:var(--mut)'>Narrative builds as changes accumulate.</p>"
+    cur_html = _md(cur["story"]) if cur else "<p style='color:var(--mut)'>Generates after tonight's run.</p>"
+    hist_html = _md(hist["story"]) if hist else "<p style='color:var(--mut)'>Narrative builds as changes accumulate.</p>"
 
-    body = (f'<h1>{a["name"]} <span class="badge b-{a["platform"]}">{a["platform"]}</span></h1>'
-            f'<p class="sub">{a["client"] or a["platform"]} · {start} to {end}</p>'
-            + _range_bar(f"/account/{acct}", days)
+    body = (f'<h1>{_e(a["name"])} <span class="badge b-{_e(a["platform"])}">{_e(a["platform"])}</span></h1>'
+            f'<p class="sub">{_e(a["client"] or a["platform"])} · {_e(start)} to {_e(end)}</p>'
+            + _range_bar(f"/account/{_u(acct)}", days)
             + _tiles(con, start, end, acct)
             + '<div class="card"><h2>Spend &amp; leads</h2><canvas id="trend"></canvas></div>')
 
@@ -324,7 +352,7 @@ def account(acct):
             c2 = f'<td class="num">${m["rev"] or 0:,.0f}</td><td class="num">{roas:.1f}x</td>'
         else:
             c2 = f'<td class="num">{m["l"] or 0:,.0f}</td><td class="num">${m["cpl"] or 0:,.0f}</td>'
-        body += (f'<tr><td>{m["campaign"]}</td><td class="num">${m["s"] or 0:,.0f}</td>'
+        body += (f'<tr><td>{_e(m["campaign"])}</td><td class="num">${m["s"] or 0:,.0f}</td>'
                  f'{c2}<td class="num">{m["ctr"] or 0}%</td></tr>')
     body += '</table></div>'
 
@@ -335,4 +363,4 @@ def account(acct):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8090)
+    app.run(host=os.environ.get("DASHBOARD_HOST", "127.0.0.1"), port=8090)
